@@ -1,0 +1,63 @@
+namespace slides
+@derive(Copy, Eq, Show)
+pub enum Error { Invalid, Conflict, Missing, Limit }
+@derive(Eq)
+pub struct Note { pub id: str, pub title: str, pub body: str, pub revision: u64 }
+pub struct Notebook { revisions: Vec<Note> }
+pub fn create() -> Notebook { Notebook { revisions: Vec.with_capacity(8) } }
+pub fn latest(n: Notebook, id: str) -> Option<Note> {
+    for i in 0..n.revisions.len() {
+        let r = n.revisions[n.revisions.len()-1-i]
+        if r.id == id { return .Some(r.clone()) }
+    }
+    .None
+}
+pub fn save(mut n: Notebook, id: str, title: str, body: str, expected: u64) -> Note fails { Error } {
+    if id.is_empty() || id.len() > 80 || title.is_empty() || title.len() > 200 || body.len() > 16384 { fail .Invalid }
+    if n.revisions.len() >= 1024 { fail .Limit }
+    let previous = match latest(n,id) { .Some(r) => r.revision, .None => 0u64 }
+    if previous != expected { fail .Conflict }
+    let r = Note { id: id.clone(), title: title.clone(), body: body.clone(), revision: previous+1 }
+    n.revisions.push(r.clone())
+    r
+}
+pub fn version(n: Notebook, id: str, rev: u64) -> Note fails { Error } {
+    for r in n.revisions { if r.id == id && r.revision == rev { return r.clone() } }
+    fail .Missing
+}
+pub fn restore(mut n: Notebook, id: str, rev: u64, expected: u64) -> Note fails { Error } {
+    let r = version(n,id,rev)?
+    save(mut n,id,r.title,r.body,expected)?
+}
+pub fn search(n: Notebook, query: str) -> Vec<Note> {
+    let out: Vec<Note> = Vec.with_capacity(8)
+    for r in n.revisions {
+        if latest(n,r.id).is_some() {
+            let current = latest(n,r.id) ?? r.clone()
+            if current.revision == r.revision && (r.title.contains(query) || r.body.contains(query)) { out.push(r.clone()) }
+        }
+    }
+    out
+}
+test "notes keep immutable revision history and restoration" {
+    let n = create()
+    save(mut n,"a","Note","original",0)?
+    save(mut n,"a","Note","edited",1)?
+    assert version(n,"a",1)?.body == "original"
+    assert restore(mut n,"a",1,2)?.revision == 3
+    assert version(n,"a",3)?.body == "original"
+}
+test "stale revision refuses overwrite" {
+    let n = create()
+    save(mut n,"a","Note","initial",0)?
+    assert (try save(mut n,"a","Note","stale",0)).is_err()
+    assert version(n,"a",1)?.body == "initial"
+}
+test "search only current notes not retired text" {
+    let n = create()
+    save(mut n,"a","title","old term",0)?
+    save(mut n,"a","title","new term",1)?
+    save(mut n,"b","new title","body",0)?
+    assert search(n,"old").len() == 0
+    assert search(n,"new").len() == 2
+}
