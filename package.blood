@@ -1,1 +1,1 @@
-Package { name: "slides", version: "0.1.0", caps: [] }
+Package { name: "slides", version: "0.1.0", caps: [], deps: [Dep { name: "heritage", source: .Git { url: "https://github.com/SamiAhmed7777/heritage.git", rev: "e1aa21b7cce166adf9b8557f1b2a135a61e73f9a" } }] }

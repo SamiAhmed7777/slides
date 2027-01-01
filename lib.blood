@@ -1,7 +1,7 @@
 namespace slides
 @derive(Copy, Eq, Show)
 pub enum Error { Invalid, Conflict, Missing, Limit }
-@derive(Eq)
+@derive(std.Json, Eq)
 pub struct Note { pub id: str, pub title: str, pub body: str, pub revision: u64 }
 pub struct Notebook { revisions: Vec<Note> }
 pub fn create() -> Notebook { Notebook { revisions: Vec.with_capacity(8) } }
@@ -60,4 +60,70 @@ test "search only current notes not retired text" {
     save(mut n,"b","new title","body",0)?
     assert search(n,"old").len() == 0
     assert search(n,"new").len() == 2
+}
+
+@derive(std.Json)
+pub struct Snapshot { pub schema: u64, pub notes: Vec<Note> }
+pub const MAX_NOTEBOOK_BYTES: u64 = 4*1024*1024
+
+// Serialize only immutable application revisions. Heritage owns the versioned
+// content store, integrity checks and atomic checkpoint adapter.
+pub fn export_notebook(n: Notebook) -> str fails { Error } {
+    let data = std.json.encode(Snapshot {schema:1,notes:n.revisions.clone()})
+    if data.len() > MAX_NOTEBOOK_BYTES { fail .Limit }
+    data
+}
+pub fn import_notebook(data: str) -> Notebook fails { Error } {
+    if data.len() > MAX_NOTEBOOK_BYTES { fail .Limit }
+    let snap = std.json.decode<Snapshot>(data) ?? fail .Invalid
+    if snap.schema != 1 || snap.notes.len() > 1024 { fail .Invalid }
+    let n = create()
+    for note in snap.notes {
+        if note.revision == 0 { fail .Invalid }
+        let rebuilt = save(mut n,note.id,note.title,note.body,note.revision-1)?
+        if rebuilt != note { fail .Invalid }
+    }
+    n
+}
+// expected is Heritage's independent file revision, not a note revision.
+pub fn backup(n: Notebook,mut vault: heritage.Vault,path: str,expected: u64) -> heritage.Record fails { Error, heritage.Error } {
+    let text = export_notebook(n)?
+    heritage.put(mut vault,path,std.bytes.of_str(text),expected)?
+}
+pub fn open_backup(vault: heritage.Vault,path: str,rev: u64) -> Notebook fails { Error, heritage.Error } {
+    let data = heritage.read_version(vault,path,rev)?
+    let text = std.text.from_utf8_slice(data) ?? fail Error.Invalid
+    import_notebook(text)?
+}
+test "notebook export recovers history and rejects corrupt version sequence" {
+    let n = create()
+    save(mut n,"ref","Title","one",0)?
+    save(mut n,"ref","Title","two",1)?
+    let recovered = import_notebook(export_notebook(n)?)?
+    assert version(recovered,"ref",1)?.body == "one"
+    assert restore(mut recovered,"ref",1,2)?.revision == 3
+    let bad = Snapshot {schema:1,notes:[Note {id:"x",title:"X",body:"gap",revision:2}].to_vec()}
+    assert (try import_notebook(std.json.encode(bad))).is_err()
+}
+test "Heritage backup and reopen preserves independent revisions and stale protection" {
+    let v = heritage.new_vault()
+    let n = create()
+    save(mut n,"ref","Title","before",0)?
+    assert backup(n,mut v,"notes.json",0)?.version == 1
+    save(mut n,"ref","Title","after",1)?
+    assert backup(n,mut v,"notes.json",1)?.version == 2
+    let rejected: Option<heritage.Record> = try backup(n,mut v,"notes.json",1)
+    assert rejected.is_none()
+    let recovered_vault = heritage.reopen(heritage.checkpoint(v))?
+    let old = open_backup(recovered_vault,"notes.json",1)?
+    let current = open_backup(recovered_vault,"notes.json",2)?
+    assert version(old,"ref",1)?.body == "before"
+    assert version(current,"ref",2)?.body == "after"
+    assert version(current,"ref",1)?.body == "before"
+}
+test "untrusted backup contents fail closed" {
+    let v = heritage.new_vault()
+    heritage.put(mut v,"notes.json",b"not a notebook",0)?
+    let r: Option<Notebook> = try open_backup(v,"notes.json",1)
+    assert r.is_none()
 }

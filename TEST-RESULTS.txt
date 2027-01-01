@@ -1,5 +1,1 @@
-Blood 0.0.27 (b574eb11)
-Compiler check: passed
-Lint: zero findings
-VM tests: 3/3 for Slides
-Native executable acceptance and external service integration not verified.
+Blood 0.0.27 (b574eb11): check passed; lint 0 findings; 6 Slides VM tests passed (3 prior, 3 new). Pinned Heritage and DripDrop source used in local workspace. Verified in-memory Heritage checkpoint recovery and rejected stale/malformed backup revisions. Native compiler unavailable; no filesystem or process restart claim.
